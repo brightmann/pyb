@@ -2,9 +2,13 @@ package main
 
 import (
 	"flag"
+	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/felixge/httpsnoop"
 	"github.com/gorilla/mux"
@@ -12,7 +16,8 @@ import (
 )
 
 var (
-	addr = flag.String("addr", DefaultGatewayAddress(), "Address where the http grpc gateway endpoint is running")
+	buildOnly = flag.Bool("build", false, "Generate the static site and exit")
+	addr      = flag.String("addr", DefaultGatewayAddress(), "Address where the http grpc gateway endpoint is running")
 )
 
 // CSS minifier for Transform phase
@@ -66,6 +71,12 @@ func main() {
 	sitemapGen.Register(&site)
 	rssGen.Register(&site)
 
+	if *buildOnly {
+		if err := buildStatic(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if os.Getenv("APP_ENV") != "production" {
 		site.Watch()
 	}
@@ -102,4 +113,68 @@ func withLogger(handler http.Handler) http.Handler {
 		// printing exracted data
 		log.Printf("http[%d]-- %s -- %s\n", m.Code, m.Duration, request.URL.Path)
 	})
+}
+
+// buildStatic prepares a clean deployment without drafts or source backups.
+func buildStatic() error {
+	output := site.OutputDir
+	stage, err := os.MkdirTemp(filepath.Dir(output), ".static-build-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	site.OutputDir = stage
+	site.IgnoreFileFunc = func(path string) bool {
+		name := filepath.Base(path)
+		if strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".bak") || name == "backup" {
+			return true
+		}
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".md", ".mdx", ".html", ".htm":
+			return site.GetResource(path).FrontMatter().Data["draft"] == true
+		case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp":
+			// Keep assets beside a draft-only directory index out of the build.
+			for _, name := range []string{"index.md", "index.mdx"} {
+				index := filepath.Join(filepath.Dir(path), name)
+				if _, err := os.Stat(index); err == nil && site.GetResource(index).FrontMatter().Data["draft"] == true {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	site.Rebuild(nil)
+	// These files are build inputs or unlinked reference documents, not site pages.
+	for _, path := range []string{"HeaderNavLinks.json", "ProjectsData.json", "SiteMetadata.json", "static/refs"} {
+		if err := os.RemoveAll(filepath.Join(stage, path)); err != nil {
+			return err
+		}
+	}
+	license, err := os.ReadFile("LICENSE")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(stage, "LICENSE.txt"), license, 0644); err != nil {
+		return err
+	}
+	for _, path := range []string{"index.html", "blog/index.html", "tags/index.html", "static/css/tailwind.css", "feed.xml", "sitemap.xml"} {
+		if info, err := os.Stat(filepath.Join(stage, path)); err != nil || info.Size() == 0 {
+			return fmt.Errorf("missing or empty build output: %s", path)
+		}
+	}
+	if err := filepath.WalkDir(stage, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && (strings.HasSuffix(entry.Name(), ".bak") || entry.Name() == "backup") {
+			return fmt.Errorf("unexpected backup file in build output: %s", path)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(output); err != nil {
+		return err
+	}
+	return os.Rename(stage, output)
 }

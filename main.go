@@ -143,6 +143,26 @@ func buildStatic() error {
 		}
 		return false
 	}
+	// Load article metadata before listing or parameterized pages read it.
+	site.PriorityFunc = func(res *s3.Resource) int {
+		name := filepath.Base(res.FullPath)
+		ext := strings.ToLower(filepath.Ext(name))
+		stem := strings.TrimSuffix(name, filepath.Ext(name))
+		if strings.HasPrefix(stem, "[") && strings.HasSuffix(stem, "]") {
+			return 4000
+		}
+		switch ext {
+		case ".md", ".mdx":
+			return 1000
+		case ".html", ".htm":
+			if stem == "index" || stem == "tags" {
+				return 3000
+			}
+			return 2000
+		default:
+			return 0
+		}
+	}
 	site.Rebuild(nil)
 	// These files are build inputs or unlinked reference documents, not site pages.
 	for _, path := range []string{"HeaderNavLinks.json", "ProjectsData.json", "SiteMetadata.json", "static/refs"} {

@@ -27,8 +27,9 @@ var cssMinifier = &s3.CSSMinifier{
 }
 
 var site = s3.Site{
-	OutputDir:   "./output",
-	ContentRoot: "./content",
+	OutputDir:          "./output",
+	ContentRoot:        "./content",
+	CreateResourceBase: createResourceBase,
 	TemplateFolders: []string{
 		"./templates",
 	},
@@ -49,27 +50,21 @@ var site = s3.Site{
 	},
 }
 
-var sitemapGen = &s3.SitemapGenerator{
-	BaseURL:    "https://buildmage.com",
-	OutputPath: "sitemap.xml",
-	ChangeFreq: "weekly",
-	Priority:   0.5,
-}
-
-var rssGen = &s3.RSSGenerator{
-	Title:       "Sri's Blog",
-	Description: "Writings on software engineering, Go, and more",
-	BaseURL:     "https://panyam.github.io",
-	OutputPath:  "feed.xml",
-	MaxItems:    20,
+// Keep the generator's resource type, but use URL separators for its links.
+func createResourceBase(res *s3.Resource) {
+	base := &s3.DefaultResourceBase{Res: res}
+	res.Base = base
+	if err := base.LoadFrom(res); err != nil {
+		log.Println("error loading page: ", err)
+		return
+	}
+	base.Link = filepath.ToSlash(base.Link)
 }
 
 func main() {
 	flag.Parse()
 
-	// Register generators
-	sitemapGen.Register(&site)
-	rssGen.Register(&site)
+	registerXMLGenerators(&site)
 
 	if *buildOnly {
 		if err := buildStatic(); err != nil {

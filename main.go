@@ -64,6 +64,11 @@ func createResourceBase(res *s3.Resource) {
 func main() {
 	flag.Parse()
 
+	if *buildOnly {
+		if err := configurePagesBuild(os.Getenv("PYB_PAGES_URL")); err != nil {
+			log.Fatal(err)
+		}
+	}
 	registerXMLGenerators(&site)
 
 	if *buildOnly {
@@ -159,6 +164,11 @@ func buildStatic() error {
 		}
 	}
 	site.Rebuild(nil)
+	if pagesURL != "" {
+		if err := finalizePagesBuild(stage); err != nil {
+			return err
+		}
+	}
 	// These files are build inputs or unlinked reference documents, not site pages.
 	for _, path := range []string{"HeaderNavLinks.json", "ProjectsData.json", "SiteMetadata.json", "static/refs"} {
 		if err := os.RemoveAll(filepath.Join(stage, path)); err != nil {

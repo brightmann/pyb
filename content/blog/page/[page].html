@@ -11,8 +11,12 @@ templateParams: { BodyTemplateName: "BaseBody" }
 
 {{ $siteMetadata := (json "SiteMetadata.json" "") }}
 {{ $pageSize := Int $siteMetadata.MaxPostsPerPage }}
-{{/* $posts := LeafPages $siteMetadata.HideDrafts "-date" 0 -1 */}}
 {{ $posts := PagesByDate $siteMetadata.HideDrafts true 0 -1 }}
+{{/* s3gen passes its stock funcs during param discovery; use the Pages-specific listing explicitly. */}}
+{{ with index .Site.CommonFuncMap "PagesByDate" }}
+  {{ $posts = call . $siteMetadata.HideDrafts true 0 -1 }}
+  {{ $pageSize = call (index $.Site.CommonFuncMap "PagesArchiveSize") }}
+{{ end }}
 {{ $d := Div ( len $posts ) $pageSize }}
 {{ $numPages := Ceil ($d) }}
 
